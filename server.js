@@ -276,6 +276,20 @@ function entrarFila(ws, m) {
   enviar(ws, { tipo: 'partida', voce: 1, oponente: { nome: dele } });
 }
 
+// visual de cada jogador (personagem e itens equipados), repassado para os outros da sala
+function visualSeguro(v) {
+  if (!v || typeof v !== 'object') return {};
+  const char = typeof v.char === 'string' ? v.char.slice(0, 30) : 'padrao';
+  const equip = {};
+  if (v.equip && typeof v.equip === 'object') {
+    Object.keys(v.equip).slice(0, 20).forEach((k) => {
+      const val = v.equip[k];
+      if (typeof val === 'string') equip[String(k).slice(0, 20)] = val.slice(0, 60);
+    });
+  }
+  return { char, equip };
+}
+
 // ---------- GALPÃO 3x3 online: 6 jogadores, 2 equipes, primeiro a 5 abates ----------
 const EQ_TOTAL = 6;
 const EQ_META = 5;
@@ -292,6 +306,7 @@ function eqSair(ws) {
 }
 
 function eqEntrar(ws, m) {
+  ws.visual = visualSeguro(m.visual);
   sairFila(ws); sairSala(ws); rankSair(ws); csSair(ws); eqSair(ws);
   ws.eqNome = limpaNome(m.nome || 'Jogador');
   eqFila.push(ws);
@@ -308,7 +323,7 @@ function eqIniciar() {
   membros.forEach((s, i) => {
     s.eqSala = sala;
     s.eqIdx = i;
-    enviar(s, { tipo: 'eq_partida', voce: i, time: times[i], times, nomes: membros.map((x) => x.eqNome), seed, meta: EQ_META });
+    enviar(s, { tipo: 'eq_partida', voce: i, time: times[i], times, nomes: membros.map((x) => x.eqNome), seed, meta: EQ_META, visuais: membros.map((x) => x.visual || {}) });
   });
 }
 
@@ -361,6 +376,7 @@ function csSair(ws) {
 }
 
 function csEntrar(ws, m) {
+  ws.visual = visualSeguro(m.visual);
   sairFila(ws); sairSala(ws); rankSair(ws); csSair(ws);
   ws.csNome = limpaNome(m.nome || 'Jogador');
   csFila.push(ws);
@@ -383,7 +399,7 @@ function csIniciar() {
     sala.dinheiro.push(CS_DINHEIRO_INICIAL);
     sala.vivos.add(i);
   });
-  membros.forEach((s, i) => enviar(s, { tipo: 'cs_partida', voce: i, time: sala.times[i], times: sala.times, nomes: membros.map((x) => x.csNome), seed, dinheiro: CS_DINHEIRO_INICIAL, vitoria_em: CS_RODADAS_VITORIA }));
+  membros.forEach((s, i) => enviar(s, { tipo: 'cs_partida', voce: i, time: sala.times[i], times: sala.times, nomes: membros.map((x) => x.csNome), seed, visuais: membros.map((x) => x.visual || {}), dinheiro: CS_DINHEIRO_INICIAL, vitoria_em: CS_RODADAS_VITORIA }));
   // a primeira rodada só começa quando todos carregaram o mapa (cs_pronto), ou depois de 20 s
   csAgendar(sala, 20000, () => { if (sala.rodada === 0) csRodada(sala); });
 }
@@ -497,7 +513,7 @@ function rankIniciar() {
   membros.forEach((s, i) => {
     s.rankSala = sala;
     s.rankIdx = i;
-    enviar(s, { tipo: 'rank_partida', seed, voce: i, humanos: membros.length, jogadores, bots: RANK_MAX - membros.length });
+    enviar(s, { tipo: 'rank_partida', seed, voce: i, humanos: membros.length, jogadores, bots: RANK_MAX - membros.length, visuais: membros.map((x) => x.visual || {}) });
   });
   // quem ficou na fila depois dos 10 primeiros começa a contar de novo
   if (rankFila.length > 0) rankTimer = setTimeout(rankIniciar, RANK_ESPERA_MS);
@@ -549,6 +565,7 @@ function rankAcerta(ws, m) {
   }
 }
 function entrarRank(ws, m) {
+  ws.visual = visualSeguro(m.visual);
   sairFila(ws);
   sairSala(ws);
   rankSair(ws);
@@ -559,6 +576,11 @@ function entrarRank(ws, m) {
   enviar(ws, { tipo: 'rank_fila', esperando: rankFila.length, vagas: RANK_MAX });
 }
 // repassa tiro e parede (com o indice de quem enviou) para os outros da sala
+// troca de skin no meio da partida: atualiza o visual guardado e repassa para a sala
+function rankVisual(ws, m) {
+  ws.visual = visualSeguro(m.visual);
+  rankRelay(ws, m);
+}
 function rankRelay(ws, m) {
   const sala = ws.rankSala || ws.csSala || ws.eqSala;
   if (!sala) return;
@@ -617,6 +639,7 @@ wss.on('connection', (ws) => {
       case 'rank_sair': return rankSair(ws);
       case 'rank_estado': return rankEstado(ws, m);
       case 'rank_tiro': case 'rank_muro': case 'rank_morri': case 'rank_emote': return rankRelay(ws, m);
+      case 'rank_visual': return rankVisual(ws, m);
       case 'rank_acerta': return rankAcerta(ws, m);
       case 'cs_entrar': return csEntrar(ws, m);
       case 'cs_sair': return csSair(ws);
