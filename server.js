@@ -276,6 +276,59 @@ function entrarFila(ws, m) {
   enviar(ws, { tipo: 'partida', voce: 1, oponente: { nome: dele } });
 }
 
+// ---------- GALPÃO 3x3 online: 6 jogadores, 2 equipes, primeiro a 5 abates ----------
+const EQ_TOTAL = 6;
+const EQ_META = 5;
+let eqFila = [];
+
+function eqSair(ws) {
+  eqFila = eqFila.filter((s) => s !== ws);
+  const sala = ws.eqSala;
+  if (sala) {
+    ws.eqSala = null;
+    sala.membros = sala.membros.filter((s) => s !== ws);
+    sala.membros.forEach((s) => enviar(s, { tipo: 'eq_saiu', de: ws.eqIdx }));
+  }
+}
+
+function eqEntrar(ws, m) {
+  sairFila(ws); sairSala(ws); rankSair(ws); csSair(ws); eqSair(ws);
+  ws.eqNome = limpaNome(m.nome || 'Jogador');
+  eqFila.push(ws);
+  if (eqFila.length >= EQ_TOTAL) { eqIniciar(); return; }
+  enviar(ws, { tipo: 'eq_fila', esperando: eqFila.length, vagas: EQ_TOTAL });
+}
+
+function eqIniciar() {
+  const membros = eqFila.splice(0, EQ_TOTAL).filter((s) => s.readyState === 1);
+  if (membros.length < EQ_TOTAL) { eqFila.unshift(...membros); return; }
+  const seed = Math.floor(Math.random() * 2147483646) + 1;
+  const times = membros.map((_, i) => (i < EQ_TOTAL / 2 ? 0 : 1));
+  const sala = { membros, times, placar: [0, 0], seed, fim: false };
+  membros.forEach((s, i) => {
+    s.eqSala = sala;
+    s.eqIdx = i;
+    enviar(s, { tipo: 'eq_partida', voce: i, time: times[i], times, nomes: membros.map((x) => x.eqNome), seed, meta: EQ_META });
+  });
+}
+
+function eqMorri(ws, m) {
+  const sala = ws.eqSala;
+  if (!sala || sala.fim) return;
+  const i = ws.eqIdx;
+  const por = Number(m.por);
+  if (Number.isInteger(por) && por >= 0 && por < EQ_TOTAL && sala.times[por] !== sala.times[i]) {
+    sala.placar[sala.times[por]] += 1;
+  }
+  sala.membros.forEach((s) => enviar(s, { tipo: 'eq_morreu', de: i, por: Number.isInteger(por) ? por : -1 }));
+  sala.membros.forEach((s) => enviar(s, { tipo: 'eq_placar', placar: sala.placar }));
+  const venc = sala.placar[0] >= EQ_META ? 0 : (sala.placar[1] >= EQ_META ? 1 : null);
+  if (venc !== null) {
+    sala.fim = true;
+    sala.membros.forEach((s) => enviar(s, { tipo: 'eq_fim', vencedor: venc, placar: sala.placar }));
+  }
+}
+
 // ---------- CS RANK online 4x4: 8 jogadores, 2 equipes, rodadas com compra ----------
 const CS_FAST = process.env.CS_FAST === '1';          // só para testes: tempos curtos
 const CS_T = (ms) => (CS_FAST ? Math.round(ms / 20) : ms);
@@ -507,15 +560,15 @@ function entrarRank(ws, m) {
 }
 // repassa tiro e parede (com o indice de quem enviou) para os outros da sala
 function rankRelay(ws, m) {
-  const sala = ws.rankSala || ws.csSala;
+  const sala = ws.rankSala || ws.csSala || ws.eqSala;
   if (!sala) return;
-  const out = Object.assign({}, m, { de: ws.rankSala ? ws.rankIdx : ws.csIdx });
+  const out = Object.assign({}, m, { de: ws.rankSala ? ws.rankIdx : (ws.csSala ? ws.csIdx : ws.eqIdx) });
   sala.membros.forEach((s) => { if (s !== ws) enviar(s, out); });
 }
 function rankEstado(ws, m) {
-  const sala = ws.rankSala || ws.csSala;
+  const sala = ws.rankSala || ws.csSala || ws.eqSala;
   if (!sala) return;
-  const out = Object.assign({}, m, { tipo: 'rank_estado', de: ws.rankSala ? ws.rankIdx : ws.csIdx });
+  const out = Object.assign({}, m, { tipo: 'rank_estado', de: ws.rankSala ? ws.rankIdx : (ws.csSala ? ws.csIdx : ws.eqIdx) });
   sala.membros.forEach((s) => { if (s !== ws) enviar(s, out); });
 }
 
@@ -570,6 +623,9 @@ wss.on('connection', (ws) => {
       case 'cs_comprar': return csComprar(ws, m);
       case 'cs_morri': return csMorri(ws, m);
       case 'cs_pronto': return csPronto(ws);
+      case 'eq_entrar': return eqEntrar(ws, m);
+      case 'eq_sair': return eqSair(ws);
+      case 'eq_morri': return eqMorri(ws, m);
       case 'emote': {
         // repassa o emote para o oponente da sala ou para o resto do grupo
         const eid = String(m.id || '');
@@ -591,6 +647,7 @@ wss.on('connection', (ws) => {
     sairSala(ws);
     rankSair(ws);
     csSair(ws);
+    eqSair(ws);
     if (ws.id && online.get(ws.id) === ws) {
       sairGrupo(ws.id);
       convites.delete(ws.id);
